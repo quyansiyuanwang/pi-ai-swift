@@ -19,6 +19,8 @@ calculation.
 ## Features
 
 - ✅ Streaming SSE and non-streaming Chat Completions
+- ✅ Tool-result images for vision models (Chat Completions emits a follow-up
+  user image message because `tool` messages are text-only)
 - ✅ `delta.tool_calls[]` fragment accumulation by `index`
 - ✅ `reasoning_content` → thinking deltas (kept out of the answer)
 - ✅ 429 / 5xx retry with `Retry-After` + exponential backoff

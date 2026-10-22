@@ -82,7 +82,7 @@ public enum OpenAIRequestBuilder {
     ) -> JSONValue {
         var body: JSONObject = [
             "model": .string(model.id),
-            "messages": .array(convertMessages(context)),
+            "messages": .array(convertMessages(context, model: model)),
             "stream": .bool(streaming),
         ]
 
@@ -171,7 +171,7 @@ public enum OpenAIRequestBuilder {
 
     // MARK: - Messages
 
-    private static func convertMessages(_ context: ChatContext) -> [JSONValue] {
+    private static func convertMessages(_ context: ChatContext, model: Model) -> [JSONValue] {
         var messages: [JSONValue] = []
 
         if let systemPrompt = context.systemPrompt, !systemPrompt.isEmpty {
@@ -197,10 +197,44 @@ public enum OpenAIRequestBuilder {
                 if let value = convertAssistant(assistant) { messages.append(value) }
             case .toolResult(let toolResult):
                 messages.append(convertToolResult(toolResult))
+                // Chat Completions 的 tool 消息只能放文本；把工具返回的图片
+                // 作为紧随其后的 user 图片消息发送，视觉模型才能看到。
+                if model.input.contains(.image),
+                   let images = convertToolResultImages(toolResult) {
+                    messages.append(images)
+                }
             }
         }
 
         return messages
+    }
+
+    /// 工具结果里的图片：转成一条 user 消息（放在 tool 消息之后）。
+    private static func convertToolResultImages(_ toolResult: ToolResultMessage) -> JSONValue? {
+        guard !toolResult.isError else { return nil }
+        let images = toolResult.content.compactMap { block -> ImageContent? in
+            guard case .image(let image) = block else { return nil }
+            return image
+        }
+        guard !images.isEmpty else { return nil }
+        var parts: [JSONValue] = [
+            .object([
+                "type": .string("text"),
+                "text": .string("(image returned by tool \(toolResult.toolName))"),
+            ]),
+        ]
+        for image in images {
+            parts.append(.object([
+                "type": .string("image_url"),
+                "image_url": .object([
+                    "url": .string("data:\(image.mimeType);base64,\(image.data)"),
+                ]),
+            ]))
+        }
+        return .object([
+            "role": .string("user"),
+            "content": .array(parts),
+        ])
     }
 
     private static func convertUser(_ user: UserMessage) -> JSONValue? {

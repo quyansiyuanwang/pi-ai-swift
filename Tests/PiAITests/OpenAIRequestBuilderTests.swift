@@ -366,6 +366,66 @@ import Testing
         #expect(body["messages"][0]["content"] == .string("(no tool output)"))
     }
 
+    @Test func toolResultImageBecomesFollowupUserMessageForVisionModel() {
+        let image = ImageContent(data: "aGk=", mimeType: "image/png")
+        let context = ChatContext(messages: [
+            .assistant(AssistantMessage(
+                content: [.toolCall(ToolCall(id: "call_1", name: "shot"))],
+                stopReason: .toolUse,
+                timestamp: 0
+            )),
+            .toolResult(ToolResultMessage(
+                toolCallId: "call_1",
+                toolName: "shot",
+                content: [.text(TextContent(text: "saved")), .image(image)],
+                timestamp: 1
+            )),
+        ])
+        var model = makeModel()
+        model.input = [.text, .image]
+        let body = OpenAIRequestBuilder.makeBody(model: model, context: context, options: makeOptions())
+        let messages = body["messages"].arrayValue ?? []
+        #expect(messages.count == 3)
+        #expect(messages[1]["role"] == .string("tool"))
+        #expect(messages[1]["content"] == .string("saved"))
+        #expect(messages[2]["role"] == .string("user"))
+        #expect(messages[2]["content"][1]["type"] == .string("image_url"))
+        #expect(messages[2]["content"][1]["image_url"]["url"] == .string("data:image/png;base64,aGk="))
+    }
+
+    @Test func toolResultImageOmittedForTextOnlyModel() {
+        let image = ImageContent(data: "aGk=", mimeType: "image/png")
+        let context = ChatContext(messages: [
+            .toolResult(ToolResultMessage(
+                toolCallId: "call_1",
+                toolName: "shot",
+                content: [.image(image)],
+                timestamp: 1
+            )),
+        ])
+        let body = OpenAIRequestBuilder.makeBody(model: makeModel(), context: context, options: makeOptions())
+        let messages = body["messages"].arrayValue ?? []
+        #expect(messages.count == 1)
+        #expect(messages[0]["role"] == .string("tool"))
+    }
+
+    @Test func errorToolResultImageIsOmitted() {
+        let image = ImageContent(data: "aGk=", mimeType: "image/png")
+        let context = ChatContext(messages: [
+            .toolResult(ToolResultMessage(
+                toolCallId: "call_1",
+                toolName: "shot",
+                content: [.text(TextContent(text: "failed")), .image(image)],
+                isError: true,
+                timestamp: 1
+            )),
+        ])
+        var model = makeModel()
+        model.input = [.text, .image]
+        let body = OpenAIRequestBuilder.makeBody(model: model, context: context, options: makeOptions())
+        #expect((body["messages"].arrayValue ?? []).count == 1)
+    }
+
     @Test func emptyToolsOmittedWithoutHistory() {
         let body = OpenAIRequestBuilder.makeBody(
             model: makeModel(),
