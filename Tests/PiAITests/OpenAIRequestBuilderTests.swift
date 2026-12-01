@@ -393,6 +393,132 @@ import Testing
         #expect(messages[2]["content"][1]["image_url"]["url"] == .string("data:image/png;base64,aGk="))
     }
 
+    @Test func parallelToolResultImagesFollowCompleteToolBatch() {
+        let firstImage = ImageContent(data: "Zmlyc3Q=", mimeType: "image/jpeg")
+        let secondImage = ImageContent(data: "c2Vjb25k", mimeType: "image/png")
+        let context = ChatContext(messages: [
+            .assistant(AssistantMessage(
+                content: [
+                    .toolCall(ToolCall(id: "call_1", name: "view_image")),
+                    .toolCall(ToolCall(id: "call_2", name: "view_image")),
+                ],
+                stopReason: .toolUse,
+                timestamp: 0
+            )),
+            .toolResult(ToolResultMessage(
+                toolCallId: "call_1",
+                toolName: "view_image",
+                content: [.text(TextContent(text: "first")), .image(firstImage)],
+                timestamp: 1
+            )),
+            .toolResult(ToolResultMessage(
+                toolCallId: "call_2",
+                toolName: "view_image",
+                content: [.text(TextContent(text: "second")), .image(secondImage)],
+                timestamp: 2
+            )),
+        ])
+        var model = makeModel()
+        model.input = [.text, .image]
+        let body = OpenAIRequestBuilder.makeBody(model: model, context: context, options: makeOptions())
+        let messages = body["messages"].arrayValue ?? []
+
+        #expect(messages.count == 4)
+        #expect(messages.map { $0["role"].stringValue } == ["assistant", "tool", "tool", "user"])
+        #expect(messages[1]["tool_call_id"] == .string("call_1"))
+        #expect(messages[2]["tool_call_id"] == .string("call_2"))
+
+        let parts = messages[3]["content"].arrayValue ?? []
+        #expect(parts.count == 4)
+        #expect(parts[0]["text"] == .string("(image returned by tool view_image)"))
+        #expect(parts[1]["image_url"]["url"] == .string("data:image/jpeg;base64,Zmlyc3Q="))
+        #expect(parts[2]["text"] == .string("(image returned by tool view_image)"))
+        #expect(parts[3]["image_url"]["url"] == .string("data:image/png;base64,c2Vjb25k"))
+    }
+
+    @Test func mixedToolResultsKeepAllToolsBeforeCombinedImages() {
+        let image = ImageContent(data: "aGk=", mimeType: "image/png")
+        let context = ChatContext(messages: [
+            .assistant(AssistantMessage(
+                content: [
+                    .toolCall(ToolCall(id: "call_1", name: "lookup")),
+                    .toolCall(ToolCall(id: "call_2", name: "shot")),
+                    .toolCall(ToolCall(id: "call_3", name: "failed_shot")),
+                ],
+                stopReason: .toolUse,
+                timestamp: 0
+            )),
+            .toolResult(ToolResultMessage(
+                toolCallId: "call_1", toolName: "lookup", text: "Paris", timestamp: 1
+            )),
+            .toolResult(ToolResultMessage(
+                toolCallId: "call_2",
+                toolName: "shot",
+                content: [.text(TextContent(text: "saved")), .image(image)],
+                timestamp: 2
+            )),
+            .toolResult(ToolResultMessage(
+                toolCallId: "call_3",
+                toolName: "failed_shot",
+                content: [.text(TextContent(text: "failed")), .image(image)],
+                isError: true,
+                timestamp: 3
+            )),
+        ])
+        var model = makeModel()
+        model.input = [.text, .image]
+        let body = OpenAIRequestBuilder.makeBody(model: model, context: context, options: makeOptions())
+        let messages = body["messages"].arrayValue ?? []
+
+        #expect(messages.map { $0["role"].stringValue } == ["assistant", "tool", "tool", "tool", "user"])
+        #expect(messages[1]["tool_call_id"] == .string("call_1"))
+        #expect(messages[2]["tool_call_id"] == .string("call_2"))
+        #expect(messages[3]["tool_call_id"] == .string("call_3"))
+
+        let parts = messages[4]["content"].arrayValue ?? []
+        #expect(parts.count == 2)
+        #expect(parts[0]["text"] == .string("(image returned by tool shot)"))
+        #expect(parts[1]["image_url"]["url"] == .string("data:image/png;base64,aGk="))
+    }
+
+    @Test func parallelToolResultsAfterImageBatchRemainValid() {
+        let image = ImageContent(data: "aGk=", mimeType: "image/png")
+        let context = ChatContext(messages: [
+            .assistant(AssistantMessage(
+                content: [
+                    .toolCall(ToolCall(id: "call_1", name: "shot")),
+                    .toolCall(ToolCall(id: "call_2", name: "lookup")),
+                ],
+                stopReason: .toolUse,
+                timestamp: 0
+            )),
+            .toolResult(ToolResultMessage(
+                toolCallId: "call_1",
+                toolName: "shot",
+                content: [.image(image)],
+                timestamp: 1
+            )),
+            .toolResult(ToolResultMessage(
+                toolCallId: "call_2", toolName: "lookup", text: "Paris", timestamp: 2
+            )),
+            .assistant(AssistantMessage(
+                content: [.text(TextContent(text: "done"))],
+                stopReason: .stop,
+                timestamp: 3
+            )),
+        ])
+        var model = makeModel()
+        model.input = [.text, .image]
+        let body = OpenAIRequestBuilder.makeBody(model: model, context: context, options: makeOptions())
+        let messages = body["messages"].arrayValue ?? []
+
+        #expect(messages.map { $0["role"].stringValue } == ["assistant", "tool", "tool", "user", "assistant"])
+        #expect(messages[1]["tool_call_id"] == .string("call_1"))
+        #expect(messages[2]["tool_call_id"] == .string("call_2"))
+        #expect(messages[3]["content"][0]["text"] == .string("(image returned by tool shot)"))
+        #expect(messages[4]["content"] == .string("done"))
+    }
+
     @Test func toolResultImageOmittedForTextOnlyModel() {
         let image = ImageContent(data: "aGk=", mimeType: "image/png")
         let context = ChatContext(messages: [

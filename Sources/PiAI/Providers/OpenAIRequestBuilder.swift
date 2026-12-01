@@ -181,7 +181,9 @@ public enum OpenAIRequestBuilder {
             ]))
         }
 
-        for message in context.messages {
+        var index = 0
+        while index < context.messages.count {
+            let message = context.messages[index]
             switch message {
             case .system(let system):
                 let text = text(of: system.content)
@@ -195,42 +197,53 @@ public enum OpenAIRequestBuilder {
                 if let value = convertUser(user) { messages.append(value) }
             case .assistant(let assistant):
                 if let value = convertAssistant(assistant) { messages.append(value) }
-            case .toolResult(let toolResult):
-                messages.append(convertToolResult(toolResult))
-                // Chat Completions 的 tool 消息只能放文本；把工具返回的图片
-                // 作为紧随其后的 user 图片消息发送，视觉模型才能看到。
+            case .toolResult:
+                // Chat Completions requires every tool_call_id to be answered
+                // before the next non-tool message. A tool batch may contain
+                // several image results, so emit all tool messages first and
+                // then append one combined user image message for the batch.
+                var toolResults: [ToolResultMessage] = []
+                while index < context.messages.count,
+                      case .toolResult(let toolResult) = context.messages[index] {
+                    toolResults.append(toolResult)
+                    messages.append(convertToolResult(toolResult))
+                    index += 1
+                }
                 if model.input.contains(.image),
-                   let images = convertToolResultImages(toolResult) {
+                   let images = convertToolResultImages(toolResults) {
                     messages.append(images)
                 }
+                continue
             }
+            index += 1
         }
 
         return messages
     }
 
-    /// 工具结果里的图片：转成一条 user 消息（放在 tool 消息之后）。
-    private static func convertToolResultImages(_ toolResult: ToolResultMessage) -> JSONValue? {
-        guard !toolResult.isError else { return nil }
-        let images = toolResult.content.compactMap { block -> ImageContent? in
-            guard case .image(let image) = block else { return nil }
-            return image
-        }
-        guard !images.isEmpty else { return nil }
-        var parts: [JSONValue] = [
-            .object([
+    /// 将一批工具结果里的图片合并成一条 user 消息，放在全部 tool 消息之后。
+    private static func convertToolResultImages(_ toolResults: [ToolResultMessage]) -> JSONValue? {
+        var parts: [JSONValue] = []
+        for toolResult in toolResults where !toolResult.isError {
+            let images = toolResult.content.compactMap { block -> ImageContent? in
+                guard case .image(let image) = block else { return nil }
+                return image
+            }
+            guard !images.isEmpty else { continue }
+            parts.append(.object([
                 "type": .string("text"),
                 "text": .string("(image returned by tool \(toolResult.toolName))"),
-            ]),
-        ]
-        for image in images {
-            parts.append(.object([
-                "type": .string("image_url"),
-                "image_url": .object([
-                    "url": .string("data:\(image.mimeType);base64,\(image.data)"),
-                ]),
             ]))
+            for image in images {
+                parts.append(.object([
+                    "type": .string("image_url"),
+                    "image_url": .object([
+                        "url": .string("data:\(image.mimeType);base64,\(image.data)"),
+                    ]),
+                ]))
+            }
         }
+        guard !parts.isEmpty else { return nil }
         return .object([
             "role": .string("user"),
             "content": .array(parts),

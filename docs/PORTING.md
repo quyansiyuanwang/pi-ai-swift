@@ -117,8 +117,11 @@ provider plus its shared error/retry utilities.
 7. **Error body normalization** only understands the Swift `ProviderHTTPError`
    shape; the upstream SDK-specific probes (Mistral `statusCode`, `openai`
    `error`, `@google/genai`, Bedrock `$metadata`/`$response`) are unnecessary.
-8. **Tool-result images** are not forwarded as a follow-up user message; an
-   image-only tool result serializes as `"(no tool output)"`.
+8. **Tool-result images** are forwarded as one combined follow-up user message
+   after the complete consecutive tool-result batch. This preserves the Chat
+   Completions requirement that every `tool_call_id` be answered before the next
+   non-tool message. Text-only and error tool results remain text-only; an
+   image-only tool result serializes its text placeholder as `"(no tool output)"`.
 
 ## Testing note
 
